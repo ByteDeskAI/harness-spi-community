@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -9,10 +9,18 @@ interface Revision {
   readonly path: string;
   readonly contract: string;
   readonly tck: string;
+  readonly requiredOps: readonly string[];
+  readonly positiveChecks: number;
+  readonly negativeChecks: number;
 }
 export type Catalog = readonly Revision[];
 const epoch = /^@helms-ai__community-[a-z][a-z0-9-]{0,51}@(?:[1-9]\d*|0\.(?:0|[1-9]\d*))$/;
 const semver = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function children(dir: string): string[] {
   if (!lstatSync(dir).isDirectory()) throw Error('Expected a real directory');
   return readdirSync(dir).sort((left, right) => left.localeCompare(right, 'en', { numeric: true }));
@@ -29,9 +37,67 @@ function check(cli: string, ...args: string[]): void {
   const output = execFileSync(process.execPath, [cli, 'contract', ...args, '--json'],
     { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
   const result: unknown = JSON.parse(output);
-  if (!result || typeof result !== 'object' || !('ok' in result) || result.ok !== true ||
-      (args[0] === 'diff' && (!('versionCompliant' in result) || result.versionCompliant !== true ||
+  if (!isRecord(result) || result.ok !== true ||
+      (args[0] === 'diff' && (result.versionCompliant !== true ||
         !('breaking' in result) || !isDeepStrictEqual(result.breaking, [])))) throw Error('Contract validation or compatibility failed');
+}
+
+interface CoverageSummary {
+  readonly requiredOps: readonly string[];
+  readonly positiveChecks: number;
+  readonly negativeChecks: number;
+}
+
+function verifyTckCoverage(spec: Record<string, unknown>, suite: Record<string, unknown>): CoverageSummary {
+  const operations = isRecord(spec.operations) ? spec.operations : null;
+  if (!operations || !Object.keys(operations).length) throw Error('Contract must declare at least one operation');
+  const declaredOps = new Set(Object.keys(operations));
+  const requiredOps = Object.entries(operations)
+    .filter(([, def]) => isRecord(def) && def.required === true)
+    .map(([name]) => name)
+    .sort();
+
+  const checks = Array.isArray(suite.checks) ? suite.checks : [];
+  const negative = Array.isArray(suite.negative) ? suite.negative : [];
+  const coveredPositive = new Set<string>();
+  let positiveChecks = 0;
+  let negativeChecks = 0;
+
+  for (const rawCheck of checks) {
+    if (!isRecord(rawCheck) || typeof rawCheck.op !== 'string' || !rawCheck.op) {
+      throw Error('Every TCK check must specify an operation name');
+    }
+    const op = rawCheck.op;
+    const isSyntheticUnknown = op.startsWith('__') && rawCheck.expectOk === false;
+    if (!isSyntheticUnknown && !declaredOps.has(op)) {
+      throw Error('TCK check references unknown operation: ' + op);
+    }
+    if (rawCheck.expectOk === false) {
+      negativeChecks++;
+    } else {
+      positiveChecks++;
+      coveredPositive.add(op);
+    }
+  }
+
+  for (const rawNeg of negative) {
+    if (!isRecord(rawNeg) || typeof rawNeg.op !== 'string' || !rawNeg.op) {
+      throw Error('Every TCK negative check must specify an operation name');
+    }
+    if (!rawNeg.op.startsWith('__') && !declaredOps.has(rawNeg.op)) {
+      throw Error('TCK negative check references unknown operation: ' + rawNeg.op);
+    }
+    negativeChecks++;
+  }
+
+  const missingRequired = requiredOps.filter((op) => !coveredPositive.has(op));
+  if (missingRequired.length > 0) {
+    throw Error('TCK missing required operation coverage: ' + missingRequired.join(', '));
+  }
+  if (negativeChecks < 1) {
+    throw Error('TCK must include at least one negative or error-handling check');
+  }
+  return { requiredOps, positiveChecks, negativeChecks };
 }
 
 export function validate(root: string, cli: string, base?: string): Catalog {
@@ -64,17 +130,27 @@ export function validate(root: string, cli: string, base?: string): Catalog {
       const tck = file(join(path, 'tck.json'));
       const spec: unknown = JSON.parse(contract);
       const suite: unknown = JSON.parse(tck);
-      if (!spec || typeof spec !== 'object' || !('id' in spec) || spec.id !== slug.replace('__', '/') ||
-          !('version' in spec) || spec.version !== version || 'trust' in spec || 'publisher' in spec ||
-          !('owner' in spec) || spec.owner !== '@helms-ai' || !('namespace' in spec) || spec.namespace !== 'org' ||
-          !suite || typeof suite !== 'object' || !('contract' in suite) || suite.contract !== spec.id ||
-          !('version' in suite) || suite.version !== version || !('checks' in suite) ||
+      if (!isRecord(spec) || spec.id !== slug.replace('__', '/') ||
+          spec.version !== version || 'trust' in spec || 'publisher' in spec ||
+          spec.owner !== '@helms-ai' || spec.namespace !== 'org' ||
+          !isRecord(suite) || suite.contract !== spec.id ||
+          suite.version !== version ||
           !Array.isArray(suite.checks) || !suite.checks.length) throw Error('Mismatched contract, revision or TCK');
+      const coverage = verifyTckCoverage(spec, suite);
       check(cli, 'lint', path);
       check(cli, 'validate', path);
       if (prior) check(cli, 'diff', join(prior, 'contract.json'), join(path, 'contract.json'));
       prior = path;
-      catalog.push({ slug, version, path, contract, tck });
+      catalog.push({
+        slug,
+        version,
+        path,
+        contract,
+        tck,
+        requiredOps: coverage.requiredOps,
+        positiveChecks: coverage.positiveChecks,
+        negativeChecks: coverage.negativeChecks,
+      });
     }
   }
   return catalog;
@@ -92,9 +168,34 @@ export function checkChanges(candidate: string, baseSha: string): void {
   }
 }
 
+function writeStepSummary(catalog: Catalog): void {
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (!summaryPath) return;
+  const rows = catalog.map((item) =>
+    `| \`${item.slug.replace('__', '/')}\` | \`${item.version}\` | ${item.requiredOps.length} | ${item.positiveChecks} | ${item.negativeChecks} |`,
+  );
+  const markdown = [
+    '### Community Contract Validation Summary',
+    '',
+    `Verified **${catalog.length}** immutable revision(s).`,
+    '',
+    ...(rows.length
+      ? [
+          '| Channel | Version | Required Ops | Positive Checks | Negative Checks |',
+          '| --- | --- | ---: | ---: | ---: |',
+          ...rows,
+          '',
+        ]
+      : []),
+  ].join('\n');
+  appendFileSync(summaryPath, markdown, 'utf8');
+}
+
 if (import.meta.main) {
   const [root, cli, base, sha] = process.argv.slice(2);
   if (!root || !cli) throw Error('Usage: catalog.mts <candidate> <SPI CLI> [base checkout] [base sha]');
   if (sha) checkChanges(root, sha);
-  console.log('Verified revisions:', validate(root, cli, base).length);
+  const verified = validate(root, cli, base);
+  writeStepSummary(verified);
+  console.log('Verified revisions:', verified.length);
 }

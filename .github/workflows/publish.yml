@@ -22,7 +22,7 @@ jobs:
         with:
           path: framework
           repository: Helms-AI/harness-spi
-          ref: 87a13b997c4731af6ec10ae6ba83a44855eddb32
+          ref: 3909980091ff044751376afe947d2e5d43ecd795
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
