@@ -1,0 +1,379 @@
+{
+  "id": "@helms-ai/community-kv-store@1",
+  "name": "Community KV Store",
+  "version": "1.0.0",
+  "spiVersion": "0.2",
+  "status": "stable",
+  "namespace": "org",
+  "owner": "@helms-ai",
+  "cardinality": "singleton",
+  "failMode": "fail-open",
+  "allowWorkspaceStatic": false,
+  "summary": "Namespace-scoped string key-value storage capability for lightweight plugin state, caches, and ephemeral metadata.",
+  "tags": [
+    "kv",
+    "storage",
+    "cache",
+    "state",
+    "community"
+  ],
+  "synonyms": [
+    "key value store",
+    "plugin cache",
+    "kv storage",
+    "state store"
+  ],
+  "supportedTransports": [
+    "static",
+    "state",
+    "exec",
+    "ipc",
+    "hybrid",
+    "injected"
+  ],
+  "features": {
+    "required": [
+      "get",
+      "set",
+      "delete"
+    ],
+    "optional": [
+      "list"
+    ]
+  },
+  "models": {
+    "KvEntry": {
+      "kind": "struct",
+      "type": "object",
+      "description": "Stored key-value record within a logical namespace.",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "value",
+        "namespace"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "value": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      }
+    },
+    "KvKeyInfo": {
+      "kind": "struct",
+      "type": "object",
+      "description": "Summary metadata for a stored key returned by list().",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "namespace"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "namespace": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "expiresAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      }
+    }
+  },
+  "errors": [
+    {
+      "code": "INVALID_PARAMS",
+      "summary": "Key, value, namespace, or TTL parameter failed validation.",
+      "retryable": false
+    },
+    {
+      "code": "UNSUPPORTED_OP",
+      "summary": "Requested operation or optional feature is not implemented by this provider.",
+      "retryable": false
+    },
+    {
+      "code": "UNAVAILABLE",
+      "summary": "Underlying storage backend is temporarily unreachable.",
+      "retryable": true
+    }
+  ],
+  "operations": {
+    "get": {
+      "required": true,
+      "summary": "Read a stored string value by key within a logical namespace.",
+      "errors": [
+        "INVALID_PARAMS",
+        "UNAVAILABLE"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "namespace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "default": "default"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "found",
+          "entry"
+        ],
+        "properties": {
+          "found": {
+            "type": "boolean"
+          },
+          "entry": {
+            "oneOf": [
+              {
+                "$ref": "#/models/KvEntry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "set": {
+      "required": true,
+      "summary": "Write or replace a string value under a key with an optional TTL in seconds.",
+      "errors": [
+        "INVALID_PARAMS",
+        "UNAVAILABLE"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "value"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "value": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "default": "default"
+          },
+          "ttlSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31536000
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "stored",
+          "key",
+          "namespace"
+        ],
+        "properties": {
+          "stored": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "delete": {
+      "required": true,
+      "summary": "Delete a key from a logical namespace.",
+      "errors": [
+        "INVALID_PARAMS",
+        "UNAVAILABLE"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "namespace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "default": "default"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "deleted",
+          "key"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "list": {
+      "required": false,
+      "feature": "list",
+      "summary": "List stored keys matching an optional prefix within a logical namespace.",
+      "errors": [
+        "INVALID_PARAMS",
+        "UNSUPPORTED_OP",
+        "UNAVAILABLE"
+      ],
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "prefix": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "namespace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "default": "default"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 50
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "keys",
+          "truncated"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/models/KvKeyInfo"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  },
+  "events": [
+    {
+      "type": "entry.updated",
+      "summary": "Emitted when a key-value entry is created or updated.",
+      "payload": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "namespace"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "type": "entry.deleted",
+      "summary": "Emitted when a key-value entry is deleted.",
+      "payload": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "namespace"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  ]
+}

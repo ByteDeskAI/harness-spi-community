@@ -1,0 +1,215 @@
+{
+  "spiVersion": "0.2",
+  "contract": "@helms-ai/community-kv-store@1",
+  "version": "1.0.0",
+  "summary": "Conformance test suite for @helms-ai/community-kv-store@1 providers covering get, set, delete, optional list, and parameter validation.",
+  "requiredFeatures": [
+    "get",
+    "set",
+    "delete"
+  ],
+  "validateOutputSchema": true,
+  "fixtures": [
+    {
+      "id": "set-sample-entry",
+      "title": "Store a synthetic key-value entry in the default namespace",
+      "op": "set",
+      "params": {
+        "key": "tck:sample-key",
+        "value": "sample-value",
+        "namespace": "tck"
+      },
+      "expectOk": true,
+      "result": {
+        "stored": true,
+        "key": "tck:sample-key",
+        "namespace": "tck"
+      }
+    },
+    {
+      "id": "get-sample-entry",
+      "title": "Read a synthetic key-value entry",
+      "op": "get",
+      "params": {
+        "key": "tck:sample-key",
+        "namespace": "tck"
+      },
+      "expectOk": true,
+      "result": {
+        "found": true,
+        "entry": {
+          "key": "tck:sample-key",
+          "value": "sample-value",
+          "namespace": "tck",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "expiresAt": null
+        }
+      }
+    },
+    {
+      "id": "list-sample-entries",
+      "title": "List synthetic keys in the tck namespace",
+      "op": "list",
+      "whenFeature": "list",
+      "params": {
+        "prefix": "tck:",
+        "namespace": "tck",
+        "limit": 10
+      },
+      "expectOk": true,
+      "result": {
+        "keys": [
+          {
+            "key": "tck:sample-key",
+            "namespace": "tck",
+            "expiresAt": null
+          }
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "id": "delete-sample-entry",
+      "title": "Delete a synthetic key-value entry",
+      "op": "delete",
+      "params": {
+        "key": "tck:sample-key",
+        "namespace": "tck"
+      },
+      "expectOk": true,
+      "result": {
+        "deleted": true,
+        "key": "tck:sample-key"
+      }
+    }
+  ],
+  "negative": [
+    {
+      "id": "get-missing-key",
+      "title": "get() without required key returns INVALID_PARAMS",
+      "op": "get",
+      "optional": true,
+      "params": {
+        "namespace": "tck"
+      },
+      "expectErrorCode": "INVALID_PARAMS",
+      "expectRetryable": false
+    },
+    {
+      "id": "set-missing-value",
+      "title": "set() without required value returns INVALID_PARAMS",
+      "op": "set",
+      "optional": true,
+      "params": {
+        "key": "tck:incomplete",
+        "namespace": "tck"
+      },
+      "expectErrorCode": "INVALID_PARAMS",
+      "expectRetryable": false
+    },
+    {
+      "id": "delete-missing-key",
+      "title": "delete() without required key returns INVALID_PARAMS",
+      "op": "delete",
+      "optional": true,
+      "params": {
+        "namespace": "tck"
+      },
+      "expectErrorCode": "INVALID_PARAMS",
+      "expectRetryable": false
+    }
+  ],
+  "checks": [
+    {
+      "id": "set-entry",
+      "title": "set() stores a synthetic entry and reports stored:true",
+      "op": "set",
+      "params": {
+        "key": "tck:sample-key",
+        "value": "sample-value",
+        "namespace": "tck"
+      },
+      "expectOk": true,
+      "assertions": [
+        {
+          "path": "stored",
+          "type": "boolean"
+        },
+        {
+          "path": "key",
+          "equals": "tck:sample-key"
+        },
+        {
+          "path": "namespace",
+          "equals": "tck"
+        }
+      ]
+    },
+    {
+      "id": "get-entry",
+      "title": "get() returns a valid found flag and entry structure",
+      "op": "get",
+      "params": {
+        "key": "tck:sample-key",
+        "namespace": "tck"
+      },
+      "expectOk": true,
+      "assertions": [
+        {
+          "path": "found",
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "id": "optional-list-entries",
+      "title": "list() returns keys[] and truncated when list feature is advertised",
+      "op": "list",
+      "whenFeature": "list",
+      "params": {
+        "prefix": "tck:",
+        "namespace": "tck",
+        "limit": 10
+      },
+      "expectOk": true,
+      "assertions": [
+        {
+          "path": "keys",
+          "type": "array"
+        },
+        {
+          "path": "truncated",
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "id": "delete-entry",
+      "title": "delete() returns deleted boolean and echoes key",
+      "op": "delete",
+      "params": {
+        "key": "tck:sample-key",
+        "namespace": "tck"
+      },
+      "expectOk": true,
+      "assertions": [
+        {
+          "path": "deleted",
+          "type": "boolean"
+        },
+        {
+          "path": "key",
+          "equals": "tck:sample-key"
+        }
+      ]
+    },
+    {
+      "id": "unknown-op-clean-error",
+      "title": "Unknown operation returns structured UNSUPPORTED_OP error",
+      "op": "__tck_nonexistent_op__",
+      "params": {},
+      "expectOk": false,
+      "expectErrorCode": "UNSUPPORTED_OP"
+    }
+  ]
+}
